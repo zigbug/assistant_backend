@@ -6,6 +6,18 @@
 # базу между пересозданиями контейнера.
 
 services:
+  data-init:
+    image: alpine:latest
+    user: "0:0"
+    restart: "no"
+    command: >
+      sh -c "mkdir -p /app/data &&
+             chown -R 65532:65532 /app/data &&
+             chmod 755 /app/data &&
+             find /app/data -type f -exec chmod 664 {} +"
+    volumes:
+      - backend_data:/app/data
+
   backend:
     image: assistant-backend:latest
     restart: unless-stopped
@@ -22,6 +34,9 @@ services:
       DATA_DIR: /app/data
     volumes:
       - backend_data:/app/data
+    depends_on:
+      data-init:
+        condition: service_completed_successfully
     ports:
       - "127.0.0.1:8081:8081"
 
