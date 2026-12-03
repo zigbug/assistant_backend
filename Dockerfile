@@ -31,8 +31,9 @@ RUN dart run build_runner build --delete-conflicting-outputs
 
 # 4. AOT-бандл: `dart build cli` прогоняет build hooks (готовит libsqlite3.so)
 #    и компилирует нативный бинарник. `-o` уже создаёт подкаталог `bundle/`,
-#    поэтому результат: /app/bundle/bundle/bin/server и …/lib/libsqlite3.so.
-RUN dart build cli -o /app/bundle
+#    поэтому результат: /app/bundle/bundle/bin/server и …/lib/*.so.
+RUN dart build cli -o /app/bundle \
+    && mkdir -p /app/data && chown 65532:65532 /app/data
 
 # ---------- runtime ----------
 # distroless: без shell и пакетного менеджера — только glibc/openssl/ca-certificates.
@@ -48,15 +49,12 @@ COPY --from=build /usr/share/zoneinfo/Europe/Moscow /usr/share/zoneinfo/Europe/M
 WORKDIR /app
 
 # Бандл отдаём nonroot-владельцу сразу через --chown. Бинарник кладём в
-# /app/bin/server, а sqlite3.so — в /app/lib, как ожидает RUNPATH=$ORIGIN/../lib.
+# /app/bin/server, а все runtime-библиотеки — в /app/lib (RUNPATH=$ORIGIN/../lib).
 COPY --from=build --chown=65532:65532 /app/bundle/bundle/bin/server /app/bin/server
-COPY --from=build --chown=65532:65532 /app/bundle/bundle/lib/libsqlite3.so /app/lib/libsqlite3.so
-
+COPY --from=build --chown=65532:65532 /app/bundle/bundle/lib/ /app/lib/
 # Каталог под SQLite-том. Пустой named volume при первом монтировании
-# наследует владельца каталога из образа — значит каталог должен существовать
-# в образе и принадлежать nonroot. distroless не умеет RUN, поэтому создаём
-# каталог через COPY: копируем пустышку в нужный путь.
-COPY --from=build --chown=65532:65532 /app/bundle/bundle/lib/libsqlite3.so /app/data/.keep
+# наследует владельца каталога из образа.
+COPY --from=build --chown=65532:65532 /app/data /app/data
 
 ENV HOST=0.0.0.0
 ENV PORT=8081
