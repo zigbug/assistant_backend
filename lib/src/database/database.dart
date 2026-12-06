@@ -84,7 +84,7 @@ class AppDatabase extends _$AppDatabase {
 
   /// Версия схемы. При изменении таблиц — увеличиваем и реализуем migration.
   @override
-  int get schemaVersion => 5;
+  int get schemaVersion => 6;
 
   /// Стратегия миграций по умолчанию — пересоздавать базу при изменении схемы.
   /// Для production это опасно — нужно будет написать onUpgrade вручную.
@@ -132,9 +132,43 @@ class AppDatabase extends _$AppDatabase {
         if (from < 5) {
           await m.addColumn(tasks, tasks.scheduledTime);
         }
+        // v6 (6 декабря 2026): токены устройств для FCM-пушей.
+        // Таблица ведётся raw SQL (без drift codegen), чтобы не требовать
+        // пересборки generated-кода на сервере.
+        if (from < 6) {
+          await customStatement('''
+CREATE TABLE IF NOT EXISTS device_tokens (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  token TEXT NOT NULL UNIQUE,
+  platform TEXT,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL,
+  last_seen_at INTEGER NOT NULL,
+  is_active INTEGER NOT NULL DEFAULT 1
+)
+''');
+          await customStatement(
+            'CREATE INDEX IF NOT EXISTS idx_device_tokens_active ON device_tokens(is_active)',
+          );
+        }
       },
       beforeOpen: (details) async {
         // Опциональные действия перед открытием (например включить WAL для SQLite).
+        // FCM device tokens table (raw SQL, no codegen).
+        await customStatement('''
+CREATE TABLE IF NOT EXISTS device_tokens (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  token TEXT NOT NULL UNIQUE,
+  platform TEXT,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL,
+  last_seen_at INTEGER NOT NULL,
+  is_active INTEGER NOT NULL DEFAULT 1
+)
+''');
+        await customStatement(
+          'CREATE INDEX IF NOT EXISTS idx_device_tokens_active ON device_tokens(is_active)',
+        );
         if (details.wasCreated) {
           // Можно засеять таблицу preferences дефолтными значениями.
           await _seedDefaultPreferences();
