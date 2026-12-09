@@ -5,6 +5,7 @@ import 'package:drift/native.dart';
 import 'package:path/path.dart' as p;
 
 import 'daos/ai_lessons_dao.dart';
+import 'daos/voice_inbox_dao.dart';
 import 'daos/daily_plans_dao.dart';
 import 'daos/events_dao.dart';
 import 'daos/notes_dao.dart';
@@ -12,6 +13,7 @@ import 'daos/preferences_dao.dart';
 import 'daos/projects_dao.dart';
 import 'daos/tasks_dao.dart';
 import 'tables/ai_lessons.dart';
+import 'tables/voice_inbox_messages.dart';
 import 'tables/daily_plan_items.dart';
 import 'tables/daily_plans.dart';
 import 'tables/events.dart';
@@ -23,6 +25,7 @@ import 'tables/tasks.dart';
 // Реэкспортируем все таблицы и enum-ы, чтобы клиенты базы данных
 // могли импортировать один файл и иметь доступ ко всему API.
 export 'tables/ai_lessons.dart';
+export 'tables/voice_inbox_messages.dart';
 export 'tables/daily_plan_items.dart';
 export 'tables/daily_plans.dart';
 export 'tables/events.dart';
@@ -68,6 +71,7 @@ part 'database.g.dart';
     Preferences,
     Notes,
     AiLessons,
+    VoiceInboxMessages,
   ],
   daos: [
     ProjectsDao,
@@ -77,6 +81,7 @@ part 'database.g.dart';
     NotesDao,
     PreferencesDao,
     AiLessonsDao,
+    VoiceInboxDao,
   ],
 )
 class AppDatabase extends _$AppDatabase {
@@ -84,7 +89,7 @@ class AppDatabase extends _$AppDatabase {
 
   /// Версия схемы. При изменении таблиц — увеличиваем и реализуем migration.
   @override
-  int get schemaVersion => 5;
+  int get schemaVersion => 6;
 
   /// Стратегия миграций по умолчанию — пересоздавать базу при изменении схемы.
   /// Для production это опасно — нужно будет написать onUpgrade вручную.
@@ -131,6 +136,13 @@ class AppDatabase extends _$AppDatabase {
         // это «время не задано», планировщик подберёт слот сам.
         if (from < 5) {
           await m.addColumn(tasks, tasks.scheduledTime);
+        }
+
+        // v6 (2026-12-09): История voice-inbox сообщений.
+        // Таблица voice_inbox_messages хранит user/assistant/system сообщения
+        // по session для polling-клиентов (assistant-plan-app и др.).
+        if (from < 6) {
+          await m.createTable(voiceInboxMessages);
         }
       },
       beforeOpen: (details) async {

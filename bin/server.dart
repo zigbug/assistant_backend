@@ -12,6 +12,7 @@ import 'package:assistant_backend/src/database/database.dart';
 import 'package:assistant_backend/src/database/daos/daily_plans_dao.dart';
 import 'package:assistant_backend/src/database/daos/events_dao.dart';
 import 'package:assistant_backend/src/database/daos/preferences_dao.dart';
+import 'package:assistant_backend/src/database/daos/voice_inbox_dao.dart';
 import 'package:assistant_backend/src/database/daos/projects_dao.dart';
 import 'package:assistant_backend/src/database/daos/tasks_dao.dart';
 import 'package:assistant_backend/src/services/day_scheduler.dart';
@@ -201,6 +202,7 @@ Router createRouter(AppDatabase db, {RecurringTaskMaterializer? materializer}) {
   final preferencesDao = PreferencesDao(db);
   final eventsDao = EventsDao(db);
   final dailyPlansDao = DailyPlansDao(db);
+  final voiceInboxDao = VoiceInboxDao(db);
   final recurringMaterializer = materializer ?? RecurringTaskMaterializer(db);
 
   // === Health Check ===
@@ -239,6 +241,156 @@ Router createRouter(AppDatabase db, {RecurringTaskMaterializer? materializer}) {
       return jsonResponse(500, {'error': 'Failed to fetch time'});
     }
   });
+
+  // ---------------------------------------------------------------------------
+  // VOICE INBOX ENDPOINTS
+  // ---------------------------------------------------------------------------
+
+  int _parseLimit(String? raw, {int def = 20, int max = 100}) {
+    final v = int.tryParse(raw ?? '');
+    if (v == null || v <= 0) return def;
+    return v > max ? max : v;
+  }
+
+  Map<String, dynamic> _voiceMsgJson(VoiceInboxMessage m) {
+    return {
+      'id': m.id,
+      'role': m.role,
+      'text': m.content,
+      'created_at': m.createdAt.toUtc().toIso8601String(),
+      'source': m.source,
+    };
+  }
+
+  Future<Response> handleVoiceInboxPost(Request request) async {
+    try {
+      final payload = await request.readAsString();
+      if (payload.trim().isEmpty) {
+        return jsonResponse(400, {'error': 'Empty body'});
+      }
+      final data = jsonDecode(payload);
+      if (data is! Map<String, dynamic>) {
+        return jsonResponse(400, {'error': 'JSON object expected'});
+      }
+
+      final text = (data['text'] ?? '').toString().trim();
+      if (text.isEmpty) {
+        return jsonResponse(400, {'error': 'text is required'});
+      }
+      final sessionRaw = (data['session'] ?? 'voice-inbox').toString().trim();
+      final session = sessionRaw.isEmpty ? 'voice-inbox' : sessionRaw;
+      final source = data['source']?.toString();
+
+      final id = await voiceInboxDao.addMessage(
+        session: session,
+        role: 'user',
+        text: text,
+        source: source,
+        createdAt: DateTime.now().toUtc(),
+      );
+
+      return jsonResponse(200, {
+        'ok': true,
+        'session': session,
+        'id': id,
+      });
+    } catch (e, stackTrace) {
+      print('Error in POST /voice-inbox: $e\n$stackTrace');
+      return jsonResponse(500, {'error': 'Failed to accept voice inbox message'});
+    }
+  }
+
+  Future<Response> handleVoiceInboxLast(Request request) async {
+    try {
+      final params = request.url.queryParameters;
+      final sessionRaw = (params['session'] ?? 'voice-inbox').trim();
+      final session = sessionRaw.isEmpty ? 'voice-inbox' : sessionRaw;
+      final limit = _parseLimit(params['limit'], def: 20, max: 100);
+      final beforeId = int.tryParse(params['before_id'] ?? '');
+
+      final messages = await voiceInboxDao.getMessages(
+        session: session,
+        limit: limit,
+        beforeId: beforeId,
+      );
+      final lastAssistant = await voiceInboxDao.getLastAssistant(session: session);
+
+      bool hasMore = false;
+      if (messages.isNotEmpty) {
+        hasMore = await voiceInboxDao.hasMore(
+          session: session,
+          oldestId: messages.first.id,
+        );
+      }
+
+      final resp = <String, dynamic>{
+        'ok': true,
+        'session': session,
+        'last_assistant': lastAssistant?.content,
+        'messages': messages.map(_voiceMsgJson).toList(),
+        'has_more': hasMore,
+      };
+      if (messages.isNotEmpty) {
+        resp['oldest_id'] = messages.first.id;
+        resp['newest_id'] = messages.last.id;
+      }
+      return jsonResponse(200, resp);
+    } catch (e, stackTrace) {
+      print('Error in GET /voice-inbox/last: $e\n$stackTrace');
+      return jsonResponse(500, {'error': 'Failed to fetch voice inbox messages'});
+    }
+  }
+
+  Future<Response> handleVoiceInboxReply(Request request) async {
+    try {
+      final payload = await request.readAsString();
+      if (payload.trim().isEmpty) {
+        return jsonResponse(400, {'error': 'Empty body'});
+      }
+      final data = jsonDecode(payload);
+      if (data is! Map<String, dynamic>) {
+        return jsonResponse(400, {'error': 'JSON object expected'});
+      }
+      final text = (data['text'] ?? '').toString().trim();
+      if (text.isEmpty) {
+        return jsonResponse(400, {'error': 'text is required'});
+      }
+      final sessionRaw = (data['session'] ?? 'voice-inbox').toString().trim();
+      final session = sessionRaw.isEmpty ? 'voice-inbox' : sessionRaw;
+      final role = (data['role'] ?? 'assistant').toString().trim();
+      final safeRole = (role == 'user' || role == 'assistant' || role == 'system')
+          ? role
+          : 'assistant';
+      final source = data['source']?.toString();
+
+      final id = await voiceInboxDao.addMessage(
+        session: session,
+        role: safeRole,
+        text: text,
+        source: source,
+        createdAt: DateTime.now().toUtc(),
+      );
+      return jsonResponse(200, {
+        'ok': true,
+        'session': session,
+        'id': id,
+        'role': safeRole,
+      });
+    } catch (e, stackTrace) {
+      print('Error in POST /voice-inbox/reply: $e\n$stackTrace');
+      return jsonResponse(500, {'error': 'Failed to save voice inbox reply'});
+    }
+  }
+
+  // Поддержка обоих префиксов:
+  // - /voice-inbox/* (используется assistant-plan-app по умолчанию)
+  // - /api/v1/voice-inbox/* (единый API-префикс)
+  router.post('/voice-inbox', handleVoiceInboxPost);
+  router.get('/voice-inbox/last', handleVoiceInboxLast);
+  router.post('/voice-inbox/reply', handleVoiceInboxReply);
+  apiRouter.post('/voice-inbox', handleVoiceInboxPost);
+  apiRouter.get('/voice-inbox/last', handleVoiceInboxLast);
+  apiRouter.post('/voice-inbox/reply', handleVoiceInboxReply);
 
   // ---------------------------------------------------------------------------
   // TASKS ENDPOINTS
