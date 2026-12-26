@@ -14,6 +14,7 @@ import 'package:assistant_backend/src/database/daos/events_dao.dart';
 import 'package:assistant_backend/src/database/daos/preferences_dao.dart';
 import 'package:assistant_backend/src/database/daos/projects_dao.dart';
 import 'package:assistant_backend/src/database/daos/tasks_dao.dart';
+import 'package:assistant_backend/src/database/device_tokens_store.dart';
 import 'package:assistant_backend/src/services/day_scheduler.dart';
 import 'package:assistant_backend/src/services/event_occurrences.dart';
 import 'package:assistant_backend/src/services/recurring_task_materializer.dart';
@@ -2077,6 +2078,68 @@ Router createRouter(AppDatabase db, {RecurringTaskMaterializer? materializer}) {
     } catch (e, stackTrace) {
       print('Error deleting plan item $id: $e\n$stackTrace');
       return jsonResponse(500, {'error': 'Failed to delete plan item'});
+    }
+  });
+
+  // ---------------------------------------------------------------------------
+  // FCM device tokens (push notifications)
+  // ---------------------------------------------------------------------------
+  final deviceTokens = DeviceTokensStore(db);
+
+  apiRouter.post('/device-tokens', (Request request) async {
+    try {
+      final body = await request.readAsString();
+      if (body.trim().isEmpty) {
+        return jsonResponse(400, {'error': 'Request body is required'});
+      }
+      final data = jsonDecode(body);
+      if (data is! Map<String, dynamic>) {
+        return jsonResponse(400, {'error': 'Request body must be a JSON object'});
+      }
+      final token = data['token'];
+      if (token is! String || token.trim().isEmpty) {
+        return jsonResponse(400, {'error': 'Field "token" is required'});
+      }
+      final platform = data['platform'] is String ? (data['platform'] as String).trim() : null;
+      await deviceTokens.upsertToken(
+        token: token.trim(),
+        platform: (platform == null || platform.isEmpty) ? null : platform,
+      );
+      return jsonResponse(200, {'ok': true});
+    } catch (e, stackTrace) {
+      print('Error registering device token: $e\n$stackTrace');
+      return jsonResponse(500, {'error': 'Failed to register device token'});
+    }
+  });
+
+  apiRouter.delete('/device-tokens', (Request request) async {
+    try {
+      String? token = request.url.queryParameters['token'];
+      final body = await request.readAsString();
+      if ((token == null || token.trim().isEmpty) && body.trim().isNotEmpty) {
+        final data = jsonDecode(body);
+        if (data is Map<String, dynamic> && data['token'] is String) {
+          token = data['token'] as String;
+        }
+      }
+      if (token == null || token.trim().isEmpty) {
+        return jsonResponse(400, {'error': 'Field "token" is required'});
+      }
+      await deviceTokens.deactivateToken(token.trim());
+      return jsonResponse(200, {'ok': true});
+    } catch (e, stackTrace) {
+      print('Error deleting device token: $e\n$stackTrace');
+      return jsonResponse(500, {'error': 'Failed to delete device token'});
+    }
+  });
+
+  apiRouter.get('/device-tokens', (Request request) async {
+    try {
+      final items = await deviceTokens.listActiveTokens();
+      return jsonResponse(200, {'items': items, 'count': items.length});
+    } catch (e, stackTrace) {
+      print('Error listing device tokens: $e\n$stackTrace');
+      return jsonResponse(500, {'error': 'Failed to list device tokens'});
     }
   });
 
