@@ -49,8 +49,19 @@ services:
       TZ: ${TZ:-Europe/Moscow}
       MCP_HOST: 0.0.0.0
       MCP_PORT: 8082
-      MCP_PATH: ${MCP_SECRET_PATH}
+      # Публичный путь /mcp: доступ по JWT auth-service (сквозь nginx).
+      MCP_PATH: /mcp
       MCP_ALLOWED_HOSTS: localhost,127.0.0.1,assistant.905911.ru
+      # Проверка access JWT локально по JWKS auth-service.
+      AUTH_REQUIRED: "true"
+      AUTH_ISSUER: https://fdsauth.905911.ru
+      AUTH_JWKS_URL: https://fdsauth.905911.ru/.well-known/jwks.json
+      AUTH_AUDIENCE: assistant
+      AUTH_REQUIRED_SCOPE: assistant:use
+      # Внутренний доступ OpenCode -> MCP (заголовок x-mcp-internal-key).
+      # Наружу nginx этот заголовок снимает.
+      MCP_INTERNAL_KEY: ${MCP_INTERNAL_KEY}
+      PUBLIC_RESOURCE_URL: https://assistant.905911.ru:8444/mcp
     depends_on:
       - backend
     ports:
