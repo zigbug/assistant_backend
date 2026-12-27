@@ -157,6 +157,11 @@ class TasksDao extends DatabaseAccessor<AppDatabase> with _$TasksDaoMixin {
     DateTime? repeatEndDate,
     int? parentId,
     int? scheduledTime,
+    bool clearProjectId = false,
+    bool clearDeadline = false,
+    bool clearScheduledDate = false,
+    bool clearEstimatedMinutes = false,
+    bool clearRepeatEndDate = false,
     bool clearScheduledTime = false,
   }) async {
     return await (update(tasks)..where((t) => t.id.equals(id))).write(
@@ -164,17 +169,30 @@ class TasksDao extends DatabaseAccessor<AppDatabase> with _$TasksDaoMixin {
         title: title != null ? Value(title) : const Value.absent(),
         description:
             description != null ? Value(description) : const Value.absent(),
-        projectId: projectId != null ? Value(projectId) : const Value.absent(),
+        projectId: projectId != null
+            ? Value(projectId)
+            : (clearProjectId
+                ? const Value<int?>(null)
+                : const Value.absent()),
         status: status != null ? Value(status) : const Value.absent(),
         importance:
             importance != null ? Value(importance) : const Value.absent(),
         urgency: urgency != null ? Value(urgency) : const Value.absent(),
-        deadline: deadline != null ? Value(deadline) : const Value.absent(),
-        scheduledDate:
-            scheduledDate != null ? Value(scheduledDate) : const Value.absent(),
+        deadline: deadline != null
+            ? Value(deadline)
+            : (clearDeadline
+                ? const Value<DateTime?>(null)
+                : const Value.absent()),
+        scheduledDate: scheduledDate != null
+            ? Value(scheduledDate)
+            : (clearScheduledDate
+                ? const Value<DateTime?>(null)
+                : const Value.absent()),
         estimatedMinutes: estimatedMinutes != null
             ? Value(estimatedMinutes)
-            : const Value.absent(),
+            : (clearEstimatedMinutes
+                ? const Value<int?>(null)
+                : const Value.absent()),
         actualMinutes:
             actualMinutes != null ? Value(actualMinutes) : const Value.absent(),
         recurrence:
@@ -182,8 +200,11 @@ class TasksDao extends DatabaseAccessor<AppDatabase> with _$TasksDaoMixin {
         repeatInterval: repeatInterval != null
             ? Value(repeatInterval)
             : const Value.absent(),
-        repeatEndDate:
-            repeatEndDate != null ? Value(repeatEndDate) : const Value.absent(),
+        repeatEndDate: repeatEndDate != null
+            ? Value(repeatEndDate)
+            : (clearRepeatEndDate
+                ? const Value<DateTime?>(null)
+                : const Value.absent()),
         parentId: parentId != null ? Value(parentId) : const Value.absent(),
         scheduledTime: scheduledTime != null
             ? Value(scheduledTime)

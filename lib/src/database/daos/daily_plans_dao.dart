@@ -114,6 +114,35 @@ class DailyPlansDao extends DatabaseAccessor<AppDatabase>
     );
   }
 
+  /// Частично обновить элемент плана: статус, заметку и/или время.
+  Future<int> updateItem(
+    int itemId, {
+    PlanItemStatus? status,
+    String? note,
+    bool clearNote = false,
+    DateTime? startTime,
+    DateTime? endTime,
+    bool clearEndTime = false,
+  }) async {
+    return await (update(dailyPlanItems)..where((i) => i.id.equals(itemId)))
+        .write(
+      DailyPlanItemsCompanion(
+        status: status != null ? Value(status) : const Value.absent(),
+        note: note != null
+            ? Value(note)
+            : (clearNote
+                ? const Value<String?>(null)
+                : const Value.absent()),
+        startTime: startTime != null ? Value(startTime) : const Value.absent(),
+        endTime: endTime != null
+            ? Value(endTime)
+            : (clearEndTime
+                ? const Value<DateTime?>(null)
+                : const Value.absent()),
+      ),
+    );
+  }
+
   /// Обновить статус плана
   Future<int> updatePlanStatus(int planId, PlanStatus newStatus) async {
     return await (update(dailyPlans)..where((p) => p.id.equals(planId))).write(

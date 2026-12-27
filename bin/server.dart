@@ -597,6 +597,15 @@ Router createRouter(AppDatabase db, {RecurringTaskMaterializer? materializer}) {
         repeatEndDate: data.containsKey('repeatEndDate') ? repeatEndDate : null,
         parentId: parentId,
         scheduledTime: scheduledTime,
+        clearProjectId:
+            data.containsKey('projectId') && data['projectId'] == null,
+        clearDeadline: data.containsKey('deadline') && data['deadline'] == null,
+        clearScheduledDate:
+            data.containsKey('scheduledDate') && data['scheduledDate'] == null,
+        clearEstimatedMinutes: data.containsKey('estimatedMinutes') &&
+            data['estimatedMinutes'] == null,
+        clearRepeatEndDate: data.containsKey('repeatEndDate') &&
+            data['repeatEndDate'] == null,
         clearScheduledTime:
             data.containsKey('scheduledTime') && data['scheduledTime'] == null,
       );
@@ -2007,21 +2016,26 @@ Router createRouter(AppDatabase db, {RecurringTaskMaterializer? materializer}) {
       final payload = await request.readAsString();
       final data = jsonDecode(payload) as Map<String, dynamic>;
 
-      // === Обновление статуса (самое частое действие) ===
-      if (data['status'] is String) {
+      final existingItem = await (db.select(db.dailyPlanItems)
+            ..where((i) => i.id.equals(itemId)))
+          .getSingleOrNull();
+      if (existingItem == null) {
+        return handleNotFound('DailyPlanItem', itemId);
+      }
+
+      // === Статус ===
+      PlanItemStatus? newStatus;
+      if (data.containsKey('status') && data['status'] != null) {
+        if (data['status'] is! String) {
+          return jsonResponse(400, {
+            'error':
+                'Invalid status. Allowed: ${PlanItemStatus.values.map((s) => s.name).join(', ')}',
+          });
+        }
         try {
-          final newStatus = PlanItemStatus.values.firstWhere(
+          newStatus = PlanItemStatus.values.firstWhere(
             (s) => s.name == data['status'],
           );
-          final note = data['note']?.toString();
-          final updatedCount = await dailyPlansDao.updateItemStatus(
-            itemId,
-            newStatus,
-            note: note,
-          );
-          if (updatedCount == 0) {
-            return handleNotFound('DailyPlanItem', itemId);
-          }
         } catch (_) {
           return jsonResponse(400, {
             'error':
@@ -2030,20 +2044,75 @@ Router createRouter(AppDatabase db, {RecurringTaskMaterializer? materializer}) {
         }
       }
 
-      // === Перенос элемента (reschedule) ===
-      if (data['startTime'] is String && data['endTime'] is String) {
-        final newStart = DateTime.tryParse(data['startTime'] as String);
-        final newEnd = DateTime.tryParse(data['endTime'] as String);
-        if (newStart == null || newEnd == null) {
-          return jsonResponse(400, {
-            'error': 'Invalid startTime/endTime format',
-          });
+      // === Заметка (null или пустая строка — очистить) ===
+      String? newNote;
+      var clearNote = false;
+      if (data.containsKey('note')) {
+        final rawNote = data['note'];
+        if (rawNote == null || (rawNote is String && rawNote.isEmpty)) {
+          clearNote = true;
+        } else {
+          newNote = rawNote.toString();
         }
-        await dailyPlansDao.rescheduleItem(
-            itemId, newStart.toUtc(), newEnd.toUtc());
       }
 
-      // Возвращаем обновлённый элемент (через select, т.к. DAO не имеет getById для item)
+      // === Перенос элемента (startTime/endTime можно менять по отдельности;
+      // null или "" в endTime убирает окончание) ===
+      DateTime? newStart;
+      DateTime? newEnd;
+      var clearEndTime = false;
+      var hasTimeChange = false;
+      if (data.containsKey('startTime')) {
+        final raw = data['startTime'];
+        final parsed = raw is String ? DateTime.tryParse(raw) : null;
+        if (parsed == null) {
+          return jsonResponse(400, {'error': 'Invalid startTime format'});
+        }
+        newStart = parsed.toUtc();
+        hasTimeChange = true;
+      }
+      if (data.containsKey('endTime')) {
+        final raw = data['endTime'];
+        if (raw == null || (raw is String && raw.trim().isEmpty)) {
+          clearEndTime = true;
+        } else if (raw is String) {
+          final parsed = DateTime.tryParse(raw);
+          if (parsed == null) {
+            return jsonResponse(400, {'error': 'Invalid endTime format'});
+          }
+          newEnd = parsed.toUtc();
+        } else {
+          return jsonResponse(400, {'error': 'Invalid endTime format'});
+        }
+        hasTimeChange = true;
+      }
+      if (hasTimeChange) {
+        final effectiveStart = newStart ?? existingItem.startTime;
+        final effectiveEnd =
+            clearEndTime ? null : (newEnd ?? existingItem.endTime);
+        if (effectiveEnd != null && !effectiveEnd.isAfter(effectiveStart)) {
+          return jsonResponse(400, {
+            'error': 'endTime must be after startTime',
+          });
+        }
+      }
+
+      if (newStatus != null ||
+          newNote != null ||
+          clearNote ||
+          hasTimeChange) {
+        await dailyPlansDao.updateItem(
+          itemId,
+          status: newStatus,
+          note: newNote,
+          clearNote: clearNote,
+          startTime: newStart,
+          endTime: newEnd,
+          clearEndTime: clearEndTime,
+        );
+      }
+
+      // Возвращаем обновлённый элемент.
       final updatedItem = await (db.select(db.dailyPlanItems)
             ..where((i) => i.id.equals(itemId)))
           .getSingleOrNull();
